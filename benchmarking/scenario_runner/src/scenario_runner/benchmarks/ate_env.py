@@ -54,6 +54,10 @@ PACKAGES = ["./cmd/ate-env-api", "./cmd/ate-env-guest"]
 NAMESPACE = "ate-env"
 ENV_ATESPACE = "ate-env"
 API = "ate-env-api"
+API_PORT = 7777
+API_ADDR = f"{API}.{NAMESPACE}.svc.cluster.local:{API_PORT}"
+# Substrate's name for ate-env-api, which env's manifest runs as the namespace's default ServiceAccount.
+API_PRINCIPAL = f"user:system:serviceaccount:{NAMESPACE}:default"
 DEFAULT_TIMEOUT_SECS = 300
 
 AteEnv = Callable[..., list[str]]
@@ -95,6 +99,29 @@ def ate_env() -> Iterator[AteEnv]:
         binary = f"{tmp}/ate-env"
         stream(["go", "build", "-o", binary, "./cmd/ate-env"], cwd=active_env_dir())
         yield lambda *args: [binary, *args]
+
+
+def grant_api(ate: workloads.KubectlAte, atespace: str = ENV_ATESPACE, also: tuple[str, ...] = ()) -> None:
+    """Creates atespace and makes ate-env-api an editor of it, as env's README
+    has a Substrate administrator do before deploying it: ate-env-api fails to
+    start without access to it. The principals in also are made editors with
+    it. An access policy the atespace already has is kept, and refused if it
+    lacks ate-env-api; one that lacks any of also is only warned about."""
+    workloads.ensure_atespace(ate, atespace)
+    policy = yaml.safe_dump({"bindings": [{"role": "editor", "members": [API_PRINCIPAL, *also]}]})
+    created = subprocess.run(
+        ate("create", "access-policy", "-a", atespace, "-f", "-"), input=policy, text=True, capture_output=True
+    )
+    if not created.returncode:
+        return
+    existing = subprocess.run(ate("get", "access-policy", "-a", atespace, "-o", "yaml"), text=True, capture_output=True)
+    if existing.returncode:
+        raise EnvError(f"cannot create atespace {atespace}'s access policy: {created.stderr.strip()}")
+    if API_PRINCIPAL not in existing.stdout:
+        raise EnvError(f"atespace {atespace}'s access policy does not bind {API_PRINCIPAL}; add it as an editor")
+    for member in also:
+        if member not in existing.stdout:
+            log(f"env: atespace {atespace}'s access policy does not bind {member}; add it as an editor", "WARNING")
 
 
 def render_stack(
