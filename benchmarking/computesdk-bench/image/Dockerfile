@@ -1,11 +1,8 @@
 # Stage 1: Build kubectl-ate from substrate submodule
 FROM golang:1.27.3-bookworm AS substrate-builder
-RUN apt-get update && apt-get install -y --no-install-recommends patch && rm -rf /var/lib/apt/lists/*
 WORKDIR /substrate
 COPY --from=substrate . /substrate
-COPY podidentity.patch /tmp/podidentity.patch
-RUN patch -p1 < /tmp/podidentity.patch \
- && CGO_ENABLED=0 go build -o /usr/local/bin/kubectl-ate ./cmd/kubectl-ate
+RUN CGO_ENABLED=0 go build -o /usr/local/bin/kubectl-ate ./cmd/kubectl-ate
 
 # Stage 2: ComputeSDK runner image
 FROM node:22-bookworm
@@ -39,6 +36,18 @@ COPY --from=computesdk-benchmarks . /app/
 # Enable corepack and install dependencies
 RUN corepack enable && corepack prepare pnpm@10.33.0 --activate \
  && pnpm install --frozen-lockfile
+
+# The Substrate provider and the benchmarks that add it to upstream's providers
+COPY substrate /app/substrate
+RUN cd /app/substrate && pnpm install --ignore-workspace --frozen-lockfile
+
+# DAX typechecks two packages at a time
+RUN grep -qx '  bun typecheck' benchmarks/scripts/dax-benchmark.sh \
+ && sed -i 's/^  bun typecheck$/  bun typecheck -- --concurrency=2/' benchmarks/scripts/dax-benchmark.sh
+
+# Scale saves its summary where it has no BenchSDK platform worker to upload it to
+RUN grep -q 'artifacts-only mode: no claimed worker' benchmarks/scale/coordinator.ts \
+ && sed -i '/artifacts-only mode: no claimed worker/a\      if (meta) { fs.mkdirSync("results/scale", { recursive: true }); fs.writeFileSync("results/scale/latest.json", JSON.stringify(meta, null, 2)); }' benchmarks/scale/coordinator.ts
 
 # Copy runner entrypoint
 COPY run_computesdk.py /app/run_computesdk.py
