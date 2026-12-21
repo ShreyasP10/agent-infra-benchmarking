@@ -52,6 +52,16 @@ CYCLE_ROWS = ("CycleTime", "CycleCEL", "TaskWallClock")
 START_ROWS = ("CreateAtespace", "CreateActor", "CreateActorEgressPolicy")
 
 
+def passed_run_info() -> dict:
+    """What the scenario-runner passed in: the JSON in BENCHMARK_RUN_INFO_FILE
+    when the master Job mounts it (applied after the Job, so the Job can start
+    before the runner has collected it), else the base64 BENCHMARK_RUN_INFO."""
+    path = os.environ.get("BENCHMARK_RUN_INFO_FILE")
+    if path and Path(path).is_file():
+        return json.loads(Path(path).read_text())
+    return json.loads(base64.b64decode(os.environ.get("BENCHMARK_RUN_INFO", "")))
+
+
 def write_reports(csv_prefix: Path, started: float) -> None:
     """Writes the reports Prometheus holds the data of, once the run's last
     scrape is in. Each is a by-product of the run rather than its verdict, so
@@ -61,7 +71,7 @@ def write_reports(csv_prefix: Path, started: float) -> None:
     run_id, test_case = os.environ.get("BENCHMARK_RUN_ID", ""), os.environ.get("BENCHMARK_TEST_CASE", "")
     worker_count = None
     try:
-        passed = json.loads(base64.b64decode(os.environ.get("BENCHMARK_RUN_INFO", "")))
+        passed = passed_run_info()
         worker_count = (
             (((passed.get("case") or {}).get("locust") or {}).get("workers") or {}).get("count")
             or ((passed.get("worker_pool") or {}).get("spec") or {}).get("replicas")
@@ -153,8 +163,8 @@ def write_run_json(csv_prefix: Path, started: float, ended: float, status: int, 
     followed by what the scenario-runner passed in BENCHMARK_RUN_INFO. The
     charts read the steady-state window and the repeat from it."""
     try:
-        passed = json.loads(base64.b64decode(os.environ.get("BENCHMARK_RUN_INFO", "")))
-    except ValueError as exc:
+        passed = passed_run_info()
+    except (ValueError, OSError) as exc:
         passed = {"run_info_errors": {"BENCHMARK_RUN_INFO": f"cannot decode it: {exc}"}}
     try:
         steady = json.loads(Path(f"{csv_prefix}_steady_window.json").read_text())
@@ -176,6 +186,12 @@ def write_run_json(csv_prefix: Path, started: float, ended: float, status: int, 
         "master_args": sys.argv[1:],
         **passed,
     }
+    # The load's own duration, beside the phases the runner timed before it
+    # (passed in, so later than this key in the dict above): the runner
+    # patches in the cleanup and destroy phases after the run.
+    phases = dict(passed.get("phases") or {})
+    phases["load_secs"] = round(ended - started, 3)
+    info["phases"] = phases
     report_dir = csv_prefix.parent
     (report_dir / "run.json").write_text(json.dumps(info, indent=2) + "\n")
     try:

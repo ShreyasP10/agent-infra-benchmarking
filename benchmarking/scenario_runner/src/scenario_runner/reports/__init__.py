@@ -28,7 +28,8 @@ from google.cloud import storage
 
 from .. import RUNNER_DIR, workloads
 from ..infra.cluster import Cluster
-from ..log import ON_CLOUD_RUN, log
+from ..log import log
+from ..phases import merged
 from ..process import output
 
 # Where a local run copies the uploads to, as <run-id>/<case>/ beneath it, as
@@ -194,3 +195,32 @@ def download_reports(bucket: str, report_prefix: str, run_id: str, name: str) ->
     else:
         log(f"reports: no reports in gs://{bucket}/{prefix} to download", "WARNING")
     return bool(blobs)
+
+
+def record_phases(phases: dict, run_id: str, record: str, bucket: str, report_prefix: str) -> None:
+    """Merges phases timed after a run's run.json was written (its cleanup,
+    the reports' download, its cluster's destroy) into that run.json, in the
+    local copy and in bucket while it is still there. Best effort: a copy
+    that cannot be read or written is logged and left, never failing a run
+    that already happened."""
+    if not phases or not run_id or not record:
+        return
+    local = REPORTS_DIR / run_id / record / "run.json"
+    try:
+        if local.is_file():
+            info = json.loads(local.read_text())
+            info["phases"] = merged(info.get("phases"), phases)
+            local.write_text(json.dumps(info, indent=2) + "\n")
+            log(f"reports: recorded late phases in {local}: {info['phases']}")
+    except Exception as exc:
+        log(f"reports: no late phases recorded in {local}: {exc}", "WARNING")
+    try:
+        blob = storage.Client().bucket(bucket).blob(f"{report_prefix}/{run_id}/{record}/run.json")
+        if blob.exists():
+            info = json.loads(blob.download_as_text())
+            info["phases"] = merged(info.get("phases"), phases)
+            blob.upload_from_string(json.dumps(info, indent=2) + "\n", content_type="application/json")
+            log(f"reports: recorded late phases in gs://{bucket}/{report_prefix}/{run_id}/{record}/run.json")
+    except Exception as exc:
+        log(f"reports: no late phases recorded in gs://{bucket}/{report_prefix}/{run_id}/{record}/run.json: {exc}",
+            "WARNING")  # fmt: skip
