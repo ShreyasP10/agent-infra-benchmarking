@@ -158,10 +158,15 @@ def iso(t: float) -> str:
     return datetime.datetime.fromtimestamp(t, datetime.timezone.utc).isoformat()
 
 
-def write_run_json(csv_prefix: Path, started: float, ended: float, status: int, failures: dict | None) -> None:
+def write_run_json(
+    csv_prefix: Path, started: float, ended: float, status: int, failures: dict | None, load_secs: float | None = None
+) -> None:
     """Writes run.json and its README.md beside the reports: how the run went,
     followed by what the scenario-runner passed in BENCHMARK_RUN_INFO. The
-    charts read the steady-state window and the repeat from it."""
+    charts read the steady-state window and the repeat from it. started and
+    ended are wall-clock (the run's timestamps, and the Prometheus windows'
+    elsewhere); load_secs, when given, is the load's duration measured
+    monotonically, so a clock step cannot skew it."""
     try:
         passed = passed_run_info()
     except (ValueError, OSError) as exc:
@@ -190,7 +195,7 @@ def write_run_json(csv_prefix: Path, started: float, ended: float, status: int, 
     # (passed in, so later than this key in the dict above): the runner
     # patches in the cleanup and destroy phases after the run.
     phases = dict(passed.get("phases") or {})
-    phases["load_secs"] = round(ended - started, 3)
+    phases["load_secs"] = round(load_secs if load_secs is not None else ended - started, 3)
     info["phases"] = phases
     report_dir = csv_prefix.parent
     (report_dir / "run.json").write_text(json.dumps(info, indent=2) + "\n")
@@ -233,6 +238,7 @@ def main() -> int:
     # locust does not create the folder its CSVs go in.
     report_dir.mkdir(parents=True, exist_ok=True)
     started = time.time()
+    started_mono = time.monotonic()
     locust = subprocess.Popen([sys.executable, "-m", "locust", *sys.argv[1:]])
     if received:
         locust.send_signal(received[0])
@@ -241,6 +247,7 @@ def main() -> int:
         status = 128 - status
     print(f"locust exited with {status}", flush=True)
     ended = time.time()
+    load_secs = time.monotonic() - started_mono
 
     write_reports(csv_prefix, started)
     failures = count_failures(csv_prefix)
@@ -249,7 +256,7 @@ def main() -> int:
         status = 128 + received[0]
     elif status == 0 and not within_limits(failures, max_ratio):
         status = TOO_MANY_FAILURES_EXIT
-    write_run_json(csv_prefix, started, ended, status, failures)
+    write_run_json(csv_prefix, started, ended, status, failures, load_secs)
 
     if not bucket:
         print(f"REPORT_BUCKET is empty; the reports stay in {report_dir} on the pod.", flush=True)

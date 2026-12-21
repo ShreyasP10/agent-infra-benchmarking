@@ -50,7 +50,8 @@ spec:
       containers:
       - name: locust
         image: ${LOCUST_IMAGE}
-        imagePullPolicy: Always
+        # Digest-pinned by the runner: a cached copy on the node is that image.
+        imagePullPolicy: IfNotPresent
         # The load, from the test case; the image's entrypoint runs locust.
         args: ${LOCUST_MASTER_ARGS}
         env:

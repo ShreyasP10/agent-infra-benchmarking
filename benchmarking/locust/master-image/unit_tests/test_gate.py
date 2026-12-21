@@ -132,6 +132,29 @@ class RunJson(unittest.TestCase):
         self.assertEqual(info["phases"]["cluster_apply_secs"], 12.5)
         self.assertEqual(info["phases"]["load_secs"], 60.0)
 
+    def test_load_secs_come_from_the_monotonic_duration_not_the_wall_clock(self):
+        import base64
+        import json
+        import os
+        from unittest import mock
+
+        prefix = Path(tempfile.mkdtemp()) / "locust"
+        stats(Path(f"{prefix}_stats.csv"), {"CycleTime": (80, 0)})
+        env = {
+            "BENCHMARK_RUN_INFO": base64.b64encode(json.dumps({"commit": "abc"}).encode()).decode(),
+            "BENCHMARK_RUN_ID": "r",
+            "BENCHMARK_TEST_CASE": "glutton",
+            "MAX_FAILURE_RATIO": "0.01",
+        }
+        failures = {"cycles": 80, "failed_cycles": 0, "failed_starts": 0, "ratio": 0.0, "exceptions": 0}
+        # Wall clock says 60s (a step mid-run would say anything); the
+        # monotonic load duration is what phases.record.
+        with mock.patch.dict(os.environ, env):
+            run_master.write_run_json(prefix, 1000.0, 1060.0, 0, failures, load_secs=42.5)
+        info = json.loads((prefix.parent / "run.json").read_text())
+        self.assertEqual(info["phases"]["load_secs"], 42.5)
+        self.assertEqual(info["started"], "1970-01-01T00:16:40+00:00")
+
     def test_run_info_file_wins_over_the_env(self):
         import base64
         import json
