@@ -97,5 +97,32 @@ class RecordPhases(unittest.TestCase):
         reports.record_phases({}, "run-1", "glutton", "b", "reports")  # does not raise
 
 
+class DownloadReports(unittest.TestCase):
+    def fake_blob(self, name):
+        blob = mock.Mock(name=name)
+        blob.name = name
+        blob.downloaded = []
+        blob.download_to_filename = lambda path: (blob.downloaded.append(path), Path(path).write_text("x"))
+        return blob
+
+    def test_blob_escaping_the_run_folder_is_refused(self):
+        tmp = Path(tempfile.mkdtemp())
+        prefix = "reports/run-1/glutton/"
+        good = self.fake_blob(prefix + "locust_stats.csv")
+        evil = self.fake_blob(prefix + "../../evil.txt")
+        client = mock.Mock()
+        client.list_blobs.return_value = [good, evil]
+        with (
+            mock.patch.object(reports, "REPORTS_DIR", tmp),
+            mock.patch.object(reports.storage, "Client", return_value=client),
+        ):
+            complete = reports.download_reports("b", "reports", "run-1", "glutton")
+        self.assertFalse(complete)
+        self.assertEqual(len(good.downloaded), 1)
+        self.assertEqual(evil.downloaded, [])
+        self.assertTrue((tmp / "run-1" / "glutton" / "locust_stats.csv").is_file())
+        self.assertFalse((tmp / "evil.txt").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

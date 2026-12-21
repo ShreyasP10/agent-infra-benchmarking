@@ -569,6 +569,11 @@ def run(
         # labels them, so the run's own finds the ones it leaves.
         options = {**options, "worker": {"atespace": f"{run_id}-{name}", **options["worker"]}}
         boomer_volume_mounts = boomer_volumes = boomer_rbac = ""
+        # A cloud provider's worker calls only the provider's API, so it
+        # needs no Kubernetes token. Substrate's resolves ateapi through
+        # endpointslices and agent-sandbox's claims sandboxes through the
+        # API, so theirs keep the automounted one (the empty line below).
+        boomer_automount = "      automountServiceAccountToken: false"
     elif provider == AGENT_SANDBOX:
         with around(cluster.phases, "workload_deploy"):
             if deploy_workloads:
@@ -590,6 +595,7 @@ def run(
         }
         boomer_volume_mounts = ""
         boomer_volumes = ""
+        boomer_automount = ""
         boomer_rbac = f"""apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
@@ -630,6 +636,7 @@ roleRef:
                 f"locust: actors may connect to {worker.get('actor-egress-allow') or 'nothing'} over cleartext HTTP"
                 f" and to {worker.get('actor-egress-allow-tls') or 'nothing'} over TLS"
             )
+        boomer_automount = ""
         boomer_volume_mounts = """        volumeMounts:
         - name: servicedns-ca
           mountPath: /run/servicedns-ca
@@ -700,6 +707,7 @@ roleRef:
         # it was applied with, above.
         "LOCUST_MASTER_ARGS": master_args_json or json.dumps(master_args(options)),
         "BOOMER_WORKER_ARGS": json.dumps(worker_args(options)),
+        "BOOMER_AUTOMOUNT": boomer_automount,
         "BOOMER_VOLUME_MOUNTS": boomer_volume_mounts,
         "BOOMER_VOLUMES": boomer_volumes,
         "BOOMER_RBAC": boomer_rbac,

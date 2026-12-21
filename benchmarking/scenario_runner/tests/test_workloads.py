@@ -15,6 +15,7 @@
 import json
 import unittest
 from contextlib import contextmanager
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
@@ -292,3 +293,45 @@ class MirrorAssets(unittest.TestCase):
         ])
         self.assertTrue(patch[0]["value"].startswith("gs://dst/sandbox-assets/src/"))
 
+class CraneAuth(unittest.TestCase):
+    def test_tokens_go_to_crane_on_stdin_not_argv(self):
+        from scenario_runner.cli import mirror_swebench as mirror
+
+        ok = SimpleNamespace(returncode=0, stdout="", stderr="")
+        token_proc = SimpleNamespace(returncode=0, stdout="gcloud-token\n", stderr="")
+        with mock.patch.object(mirror.subprocess, "run", side_effect=[token_proc, ok]) as run:
+            mirror.authenticate_ar("crane", "us-central1-docker.pkg.dev/p/repo")
+        login = run.call_args_list[1]
+        self.assertIn("--password-stdin", login.args[0])
+        self.assertNotIn("-p", login.args[0])
+        self.assertNotIn("gcloud-token", " ".join(login.args[0]))
+        self.assertEqual(login.kwargs["input"], "gcloud-token")
+
+        with mock.patch.object(mirror.subprocess, "run", return_value=ok) as run:
+            mirror.authenticate_dockerhub("crane", "user", "docker-secret")
+        login = run.call_args
+        self.assertIn("--password-stdin", login.args[0])
+        self.assertNotIn("docker-secret", " ".join(login.args[0]))
+        self.assertEqual(login.kwargs["input"], "docker-secret")
+
+
+class GatewayKeyFile(unittest.TestCase):
+    def test_key_file_is_private_and_unpredictable(self):
+        import base64
+        import importlib.util
+        import os
+        import stat
+        import unittest as _unittest
+
+        path = Path(__file__).resolve().parents[2] / "workloads" / "images" / "openclaw" / "gateway.py"
+        spec = importlib.util.spec_from_file_location("gateway_under_test", path)
+        gateway = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gateway)
+        key_path = gateway.write_key_file(base64.b64encode(b'{"k": 1}').decode())
+        try:
+            self.assertEqual(Path(key_path).read_bytes(), b'{"k": 1}')
+            self.assertNotEqual(key_path, "/tmp/gcp_key.json")
+            if os.name == "posix":
+                self.assertEqual(stat.S_IMODE(os.stat(key_path).st_mode), 0o600)
+        finally:
+            Path(key_path).unlink(missing_ok=True)

@@ -261,6 +261,17 @@ class CaseChecks(unittest.TestCase):
         self.assertNotIn("${BENCHMARK_RUN_INFO}", manifest)
 
 
+    def test_worker_manifest_token_automount_only_when_the_worker_needs_it(self):
+        values = {
+            "LOCUST_WORKERS": "1", "BENCHMARK_RUN_ID": "r", "BENCHMARK_RECORD_NAME": "glutton",
+            "BENCHMARK_PROVIDER": "p", "BENCHMARK_RUNNER_KSA": "k", "BOOMER_IMAGE": "i",
+            "BOOMER_WORKER_ARGS": "[]", "BOOMER_VOLUME_MOUNTS": "", "BOOMER_VOLUMES": "", "BOOMER_RBAC": "",
+        }  # fmt: skip
+        off = locust.render("worker-job.yaml", {**values, "BOOMER_AUTOMOUNT": "      automountServiceAccountToken: false"})
+        self.assertIn("automountServiceAccountToken: false", off)
+        on = locust.render("worker-job.yaml", {**values, "BOOMER_AUTOMOUNT": ""})
+        self.assertNotIn("automountServiceAccountToken", on)
+
     def test_runworkload_by_default(self):
         options = check("c", GLUTTON)["locust"]
         self.assertEqual(options["user-class"], "runworkload")

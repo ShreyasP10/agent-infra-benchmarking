@@ -53,6 +53,7 @@ spec:
       # RoleBinding below lets it read the endpoints the worker's k8s:/// ateapi
       # target resolves through.
       serviceAccountName: ${BENCHMARK_RUNNER_KSA}
+${BOOMER_AUTOMOUNT}
       containers:
       - name: boomer
         image: ${BOOMER_IMAGE}
